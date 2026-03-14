@@ -3,6 +3,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
 import { appConfig, databaseConfig, envValidationSchema, jwtConfig, mailConfig, supabaseConfig } from './config';
+import { DatabaseModule } from './database/database.module';
 
 @Module({
   imports: [
@@ -27,7 +28,8 @@ import { appConfig, databaseConfig, envValidationSchema, jwtConfig, mailConfig, 
         // no solo el primero
         abortEarly: false,
       }
-    })
+    }),
+    DatabaseModule,
   ],
   controllers: [AppController],
   providers: [AppService],
