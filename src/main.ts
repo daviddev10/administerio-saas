@@ -15,7 +15,7 @@ async function bootstrap() {
   });
 
   const configService = app.get(ConfigService);
-  const port = configService.get<number>('app.port') ?? 3000;
+  const port = configService.get<number>('app.port')!;
 
   // Logger con contexto 'Bootstrap' para identificar
   // de dónde vienen estos mensajes al arrancar
