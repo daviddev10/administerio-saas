@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -16,17 +17,54 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const port = configService.get<number>('app.port')!;
+  const nodeEnv = configService.get<string>('app.nodeEnv');
+
+  // Prefijo global para todas las rutas → /api/v1/...
+  app.setGlobalPrefix('api/v1');
+
+  // Solo habilitamos Swagger en desarrollo
+  // En producción no queremos exponer la documentación de la API
+  if (nodeEnv !== 'production') {
+    const config = new DocumentBuilder()
+      .setTitle('Administerio SaaS API')
+      .setDescription('API para la gestión integral de iglesias locales')
+      .setVersion('1.0')
+      // Definimos el esquema de autenticación JWT que usaremos más adelante.
+      // El botón "Authorize" en Swagger pedirá el Bearer token
+      .addBearerAuth(
+        {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+          description: 'Ingresa el JWT access token',
+        },
+        // Este nombre 'JWT-auth' lo usaremos en los decoradores
+        // @ApiBearerAuth('JWT-auth') de cada controlador protegido
+        'JWT-auth',
+      )
+      .build();
+
+    const document = SwaggerModule.createDocument(app, config);
+
+    // Swagger disponible en http://localhost:3000/swagger
+    SwaggerModule.setup('swagger', app, document, {
+      swaggerOptions: {
+        // Persiste el token entre recargas de página
+        persistAuthorization: true,
+      },
+    });
+  }
 
   // Logger con contexto 'Bootstrap' para identificar
   // de dónde vienen estos mensajes al arrancar
   const logger = new Logger('ADMINISTERIO SAAS v1.0.0');
 
-  // Prefijo global para todas las rutas → /api/v1/...
-  app.setGlobalPrefix('api/v1');
-
   await app.listen(port, () => {
     logger.log(`🚀 Server running on port ${port}`);
-    logger.log(`Environment: ${configService.get<string>('app.nodeEnv')}`);
+    logger.log(`Environment: ${nodeEnv}`);
+    if (nodeEnv !== 'production') {
+      logger.log(`Swagger docs en: http://localhost:${port}/swagger`);
+    }
   });
 }
 bootstrap();
