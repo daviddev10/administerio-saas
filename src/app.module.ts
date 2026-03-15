@@ -4,8 +4,9 @@ import { appConfig, databaseConfig, envValidationSchema, jwtConfig, mailConfig, 
 import { DatabaseModule } from './database/database.module';
 import { TenantMiddleware } from './common/middleware/tenant.middleware';
 import { TenantModule } from './modules/tenant/tenant.module';
-import { APP_PIPE } from '@nestjs/core';
+import { APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { AuthModule } from './modules/auth/auth.module';
+import { JwtAuthGuard } from './modules/auth/guards/jwt-auth-guard';
 
 @Module({
   imports: [
@@ -50,7 +51,13 @@ import { AuthModule } from './modules/auth/auth.module';
         // (ej. string '3000' → number 3000)
         transform: true,
       }),
-    }
+    },
+    // JwtAuthGuard global → todos los endpoints requieren JWT
+    // excepto los marcados con @Public()
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
   ],
 })
 export class AppModule implements NestModule {
