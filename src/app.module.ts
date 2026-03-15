@@ -1,9 +1,10 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
 import { appConfig, databaseConfig, envValidationSchema, jwtConfig, mailConfig, supabaseConfig } from './config';
 import { DatabaseModule } from './database/database.module';
+import { TenantMiddleware } from './common/middleware/tenant.middleware';
 
 @Module({
   imports: [
@@ -34,4 +35,18 @@ import { DatabaseModule } from './database/database.module';
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule { }
+export class AppModule implements NestModule {
+  /**
+   * configure() → registra middlewares y define a qué rutas aplican.
+   *
+   * forRoutes('*') → aplica a TODAS las rutas.
+   * El middleware se encarga internamente de ignorar las rutas
+   * que no tienen subdominio de tenant.
+   */
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(TenantMiddleware)
+      .forRoutes('*');
+  }
+
+}
