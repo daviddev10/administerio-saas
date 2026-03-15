@@ -35,6 +35,11 @@ model Tenant {
   // schemaName → nombre real del schema en Postgres
   // Ejemplo: 'iglesia_bethel'
   schemaName String   @unique @map("schema_name")
+  email      String   @unique
+  address    String?
+  phone      String?
+  currency   String   @default("BOB")
+  timezone   String   @default("America/La_Paz")
   isActive   Boolean  @default(true) @map("is_active")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")

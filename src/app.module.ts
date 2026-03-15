@@ -1,10 +1,10 @@
-import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { MiddlewareConsumer, Module, NestModule, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { appConfig, databaseConfig, envValidationSchema, jwtConfig, mailConfig, supabaseConfig } from './config';
 import { DatabaseModule } from './database/database.module';
 import { TenantMiddleware } from './common/middleware/tenant.middleware';
+import { TenantModule } from './modules/tenant/tenant.module';
+import { APP_PIPE } from '@nestjs/core';
 
 @Module({
   imports: [
@@ -31,9 +31,25 @@ import { TenantMiddleware } from './common/middleware/tenant.middleware';
       }
     }),
     DatabaseModule,
+    TenantModule
   ],
-  controllers: [AppController],
-  providers: [AppService],
+  controllers: [],
+  providers: [
+    {
+      provide: APP_PIPE,
+      useValue: new ValidationPipe({
+        // whitelist: true → elimina automáticamente los campos
+        // que no están en el DTO, aunque vengan en el body
+        whitelist: true,
+        // forbidNonWhitelisted: true → lanza error si vienen
+        // campos extra no definidos en el DTO
+        forbidNonWhitelisted: true,
+        // transform: true → convierte automáticamente los tipos
+        // (ej. string '3000' → number 3000)
+        transform: true,
+      }),
+    }
+  ],
 })
 export class AppModule implements NestModule {
   /**
@@ -46,7 +62,7 @@ export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
     consumer
       .apply(TenantMiddleware)
-      .forRoutes('*');
+      .forRoutes('*path');
   }
 
 }
