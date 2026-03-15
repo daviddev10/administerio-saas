@@ -29,6 +29,20 @@ async function bootstrap() {
       .setTitle('Administerio SaaS API')
       .setDescription('API para la gestión integral de iglesias locales')
       .setVersion('1.0')
+      /**
+       * Agregamos X-Tenant-Subdomain como header global.
+       * Swagger mostrará un campo en cada endpoint para enviarlo.
+       * En producción este header se ignora y se usa el subdominio real.
+       */
+      .addGlobalParameters({
+        in: 'header',
+        name: 'X-Tenant-Subdomain',
+        schema: { type: 'string', example: 'bethel' },
+        description:
+          'Solo en desarrollo. Subdominio del tenant a usar. ' +
+          'En producción se resuelve automáticamente por el subdominio del Host.',
+        required: false,
+      })
       // Definimos el esquema de autenticación JWT que usaremos más adelante.
       // El botón "Authorize" en Swagger pedirá el Bearer token
       .addBearerAuth(

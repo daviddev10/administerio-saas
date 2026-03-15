@@ -24,8 +24,7 @@ export class TenantMiddleware implements NestMiddleware {
     constructor(private readonly prisma: PrismaService) { }
 
     async use(req: Request, res: Response, next: NextFunction): Promise<void> {
-        const host = req.hostname;
-        const subdomain = this.extraerSubdominio(host);
+        const subdomain = this.resolverSubdominio(req);
 
         /**
          * Si no hay subdominio es una ruta del SaaS en sí mismo
@@ -77,6 +76,34 @@ export class TenantMiddleware implements NestMiddleware {
             { schemaName: tenant.schemaName, tenantId: tenant.id },
             () => next(),
         );
+    }
+
+    /**
+   * Resuelve el subdominio del tenant usando dos estrategias:
+   *
+   * 1. Header X-Tenant-Subdomain (desarrollo / Swagger)
+   *    Se envía manualmente en cada request durante el desarrollo.
+   *    Ejemplo: X-Tenant-Subdomain: bethel
+   *
+   * 2. Subdominio del Host (producción)
+   *    Se extrae automáticamente del header Host.
+   *    Ejemplo: bethel.miapp.com → 'bethel'
+   *
+   * La estrategia 1 tiene prioridad sobre la 2 para facilitar
+   * el desarrollo sin necesidad de configurar subdominios locales.
+   */
+    private resolverSubdominio(req: Request): string | null {
+        // Estrategia 1: header personalizado (desarrollo / Swagger)
+        const headerTenant = req.headers['x-tenant-subdomain'] as string;
+        if (headerTenant?.trim()) {
+            this.logger.debug(
+                `Tenant resuelto por header X-Tenant-Subdomain: ${headerTenant}`,
+            );
+            return headerTenant.trim().toLowerCase();
+        }
+
+        // Estrategia 2: subdominio del Host (producción)
+        return this.extraerSubdominio(req.hostname);
     }
 
     /**

@@ -5,6 +5,7 @@ import { DatabaseModule } from './database/database.module';
 import { TenantMiddleware } from './common/middleware/tenant.middleware';
 import { TenantModule } from './modules/tenant/tenant.module';
 import { APP_PIPE } from '@nestjs/core';
+import { AuthModule } from './modules/auth/auth.module';
 
 @Module({
   imports: [
@@ -31,7 +32,8 @@ import { APP_PIPE } from '@nestjs/core';
       }
     }),
     DatabaseModule,
-    TenantModule
+    TenantModule,
+    AuthModule
   ],
   controllers: [],
   providers: [
