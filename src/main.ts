@@ -37,7 +37,7 @@ async function bootstrap() {
       .addGlobalParameters({
         in: 'header',
         name: 'X-Tenant-Subdomain',
-        schema: { type: 'string', example: 'bethel' },
+        schema: { type: 'string', example: 'casadeoracion' },
         description:
           'Solo en desarrollo. Subdominio del tenant a usar. ' +
           'En producción se resuelve automáticamente por el subdominio del Host.',

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, InternalServerErrorException, Logger, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, UnauthorizedException } from '@nestjs/common';
 import { CreateAuthDto } from './dto/create-auth.dto';
 import { TenantPrismaService } from 'src/database/tenant-prisma.service';
 import { UserRole } from '@prisma/client';
@@ -9,6 +9,7 @@ import { tenantContext } from 'src/database/tenant-context';
 import { IJwtPayload } from './interfaces/jwt-payload.interface';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 
 @Injectable()
 export class AuthService {
@@ -236,5 +237,146 @@ export class AuthService {
     });
 
     return { accessToken, refreshToken };
+  }
+
+  async refresh(dto: RefreshTokenDto) {
+    /**
+     * Verificamos la firma del refresh token con el refreshSecret.
+     * Si el token está manipulado o expirado jwtService lanza una excepción.
+     */
+    let payload: IJwtPayload;
+
+    try {
+      payload = await this.jwtService.verifyAsync<IJwtPayload>(
+        dto.refreshToken,
+        {
+          secret: this.configService.get<string>('jwt.refreshSecret')!,
+        },
+      );
+    } catch {
+      throw new UnauthorizedException(
+        'Refresh token inválido o expirado',
+      );
+    }
+
+    const client = this.tenantPrisma.getClient();
+
+    // Buscamos todos los refresh tokens activos del usuario
+    const refreshTokensActivos = await client.refreshToken.findMany({
+      where: {
+        userId: payload.sub,
+        expiresAt: { gt: new Date() },
+      },
+    });
+
+    if (refreshTokensActivos.length === 0) {
+      throw new UnauthorizedException('No hay sesiones activas');
+    }
+
+    /**
+     * Buscamos cuál de los tokens activos corresponde al que nos enviaron.
+     * Usamos argon2.verify porque guardamos el hash, no el token en texto plano.
+     *
+     * Este proceso evita que un refresh token robado pueda usarse
+     * si ya fue invalidado (logout, cambio de contraseña).
+     */
+    let tokenEncontrado: { id: string; tokenHash: string } | null = null;
+
+    for (const rt of refreshTokensActivos) {
+      const coincide = await argon2.verify(rt.tokenHash, dto.refreshToken);
+      if (coincide) {
+        tokenEncontrado = rt;
+        break;
+      }
+    }
+
+    if (!tokenEncontrado) {
+      /**
+       * Si el refresh token no coincide con ninguno almacenado
+       * podría indicar un intento de reutilización de token robado.
+       * Invalidamos TODOS los tokens del usuario como medida de seguridad.
+       */
+      await client.refreshToken.deleteMany({
+        where: { userId: payload.sub },
+      });
+
+      this.logger.warn(
+        `Posible reutilización de refresh token detectada para usuario: ${payload.sub}`,
+      );
+
+      throw new ForbiddenException(
+        'Sesión inválida. Por seguridad se cerraron todas las sesiones activas.',
+      );
+    }
+
+    // Invalidamos el refresh token usado — rotación de tokens
+    // Cada refresh genera un nuevo par de tokens y el anterior queda inválido
+    await client.refreshToken.delete({
+      where: { id: tokenEncontrado.id },
+    });
+
+    // Obtenemos los datos actualizados del usuario
+    const user = await client.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        emailVerified: true,
+        isActive: true,
+        twoFactorEnabled: true,
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Usuario inactivo o no encontrado');
+    }
+
+    // Generamos un nuevo par de tokens con los datos actualizados del usuario
+    const context = tenantContext.getStore()!;
+
+    const nuevoPayload: IJwtPayload = {
+      sub: user.id,
+      email: user.email,
+      tenantId: context.tenantId,
+      schemaName: context.schemaName,
+      role: user.role,
+      emailVerified: user.emailVerified,
+      twoFactorPassed: true,
+    };
+
+    const tokens = await this.generarTokens(nuevoPayload);
+
+    this.logger.log(`Refresh token rotado para: ${user.email}`);
+
+    return {
+      ...tokens,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        emailVerified: user.emailVerified,
+      },
+    };
+  }
+
+  async logout(userId: string) {
+    const client = this.tenantPrisma.getClient();
+
+    /**
+     * Eliminamos TODOS los refresh tokens del usuario.
+     * Esto cierra todas las sesiones activas en todos los dispositivos.
+     */
+    const resultado = await client.refreshToken.deleteMany({
+      where: { userId },
+    });
+
+    this.logger.log(
+      `Logout: ${resultado.count} sesión(es) cerrada(s) para usuario: ${userId}`,
+    );
+
+    return {
+      message: 'Sesión cerrada exitosamente',
+    };
   }
 }
