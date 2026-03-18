@@ -7,7 +7,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { IJwtPayload } from './interfaces/jwt-payload.interface';
-import { ForgotPasswordDto, ResetPasswordDto, VerifyEmailDto } from './dto';
+import { ForgotPasswordDto, ResetPasswordDto, Verify2FADto, Verify2FALoginDto, VerifyEmailDto } from './dto';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -116,5 +116,70 @@ export class AuthController {
   @ApiUnauthorizedResponse({ description: 'Token inválido o expirado' })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);
+  }
+
+  @Post('2fa/setup')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Iniciar setup de 2FA',
+    description:
+      'Genera un QR code para escanear con Google Authenticator. ' +
+      'El 2FA no queda activo hasta confirmar con un código válido.',
+  })
+  @ApiOkResponse({ description: 'QR code generado' })
+  setup2FA(@CurrentUser() user: IJwtPayload) {
+    return this.authService.setup2FA(user.sub);
+  }
+
+  @Post('2fa/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Confirmar y activar 2FA',
+    description:
+      'Verifica el primer código TOTP para confirmar que ' +
+      'Google Authenticator fue configurado correctamente.',
+  })
+  @ApiOkResponse({ description: '2FA activado exitosamente' })
+  @ApiUnauthorizedResponse({ description: 'Código inválido' })
+  confirm2FA(
+    @CurrentUser() user: IJwtPayload,
+    @Body() dto: Verify2FADto,
+  ) {
+    return this.authService.confirm2FA(user.sub, dto);
+  }
+
+  @Post('2fa/verify')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Verificar código 2FA durante el login',
+    description:
+      'Se usa cuando el login devuelve requires2FA: true. ' +
+      'Envía el tempToken recibido en el login junto con el código TOTP.',
+  })
+  @ApiOkResponse({ description: 'Login completado. Retorna tokens definitivos.' })
+  @ApiUnauthorizedResponse({ description: 'Token temporal o código 2FA inválido' })
+  verify2FALogin(@Body() dto: Verify2FALoginDto) {
+    return this.authService.verify2FALogin(dto.tempToken, dto);
+  }
+
+
+
+  @Post('2fa/disable')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Desactivar 2FA',
+    description: 'Requiere el código TOTP actual para confirmar.',
+  })
+  @ApiOkResponse({ description: '2FA desactivado exitosamente' })
+  @ApiUnauthorizedResponse({ description: 'Código inválido' })
+  disable2FA(
+    @CurrentUser() user: IJwtPayload,
+    @Body() dto: Verify2FADto,
+  ) {
+    return this.authService.disable2FA(user.sub, dto);
   }
 }

@@ -3,7 +3,7 @@ import { IsEmail, IsNotEmpty, IsString } from 'class-validator';
 
 export class LoginDto {
     @ApiProperty({
-        example: 'pastor@iglesiabethel.com',
+        example: 'danieldavid.dev@gmail.com',
         description: 'Email del usuario',
     })
     @IsEmail()
@@ -11,7 +11,7 @@ export class LoginDto {
     email: string;
 
     @ApiProperty({
-        example: 'MiPassword123!',
+        example: 'DanielDavid0005!',
         description: 'Contraseña del usuario',
     })
     @IsString()

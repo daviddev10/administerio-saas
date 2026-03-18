@@ -3,6 +3,9 @@ import { CreateAuthDto } from './dto/create-auth.dto';
 import { TenantPrismaService } from 'src/database/tenant-prisma.service';
 import { UserRole } from '@prisma/client';
 
+import * as speakeasy from 'speakeasy';
+import * as QRCode from 'qrcode';
+
 import * as argon2 from 'argon2';
 import { LoginDto } from './dto/login.dto';
 import { tenantContext } from 'src/database/tenant-context';
@@ -12,7 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { PrismaService } from 'src/database/prisma.service';
 import { MailService } from '../mail/mail.service';
-import { ForgotPasswordDto, ResetPasswordDto, VerifyEmailDto } from './dto';
+import { ForgotPasswordDto, ResetPasswordDto, Verify2FADto, VerifyEmailDto } from './dto';
 
 @Injectable()
 export class AuthService {
@@ -581,5 +584,266 @@ export class AuthService {
     });
 
     return { message: 'Email de verificación reenviado.' };
+  }
+
+  /**
+   * Paso 1 del setup de 2FA:
+   * Genera un secret TOTP y devuelve el QR code para escanear
+   * con Google Authenticator. El 2FA NO está activo todavía —
+   * el usuario debe confirmar con un código válido primero.
+   */
+  async setup2FA(userId: string) {
+    const client = this.tenantPrisma.getClient();
+    const context = tenantContext.getStore()!;
+
+    const user = await client.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, twoFactorEnabled: true },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Usuario no encontrado');
+    }
+
+    if (user.twoFactorEnabled) {
+      throw new ConflictException('El 2FA ya está activado en esta cuenta');
+    }
+
+    // Obtenemos el nombre de la iglesia para mostrarlo en Google Authenticator
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { name: true },
+    });
+
+    if (!tenant) {
+      throw new InternalServerErrorException('Tenant no encontrado');
+    }
+
+    /**
+     * Generamos el secret TOTP.
+     * encoding: 'base32' → formato estándar compatible con Google Authenticator,
+     * Authy y cualquier app TOTP.
+     */
+    const secret = speakeasy.generateSecret({
+      name: `${tenant.name} (${user.email})`,
+      issuer: 'Church SaaS',
+      length: 20,
+    });
+
+    // Guardamos el secret temporalmente — aún no activamos el 2FA
+    // Solo lo activamos cuando el usuario confirme con un código válido
+    await client.user.update({
+      where: { id: userId },
+      data: { twoFactorSecret: secret.base32 },
+    });
+
+    /**
+     * Generamos el QR code como imagen base64.
+     * El usuario lo escanea con Google Authenticator.
+     * secret.otpauth_url contiene todos los datos necesarios:
+     * issuer, account name, secret y algoritmo.
+     */
+    const qrCodeUrl = await QRCode.toDataURL(secret.otpauth_url!);
+
+    return {
+      message:
+        'Escanea el QR con Google Authenticator y confirma con un código para activar el 2FA.',
+      qrCode: qrCodeUrl,
+      // Enviamos también el secret en texto para quienes no puedan escanear el QR
+      manualCode: secret.base32,
+    };
+  }
+
+  /**
+   * Paso 2 del setup de 2FA:
+   * El usuario envía el código que ve en Google Authenticator
+   * para confirmar que lo configuró correctamente.
+   * Solo después de esto el 2FA queda activo.
+   */
+  async confirm2FA(userId: string, dto: Verify2FADto) {
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        twoFactorSecret: true,
+        twoFactorEnabled: true,
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Usuario no encontrado');
+    }
+
+    if (user.twoFactorEnabled) {
+      throw new ConflictException('El 2FA ya está activado');
+    }
+
+    if (!user.twoFactorSecret) {
+      throw new UnauthorizedException(
+        'Primero debes iniciar el setup del 2FA',
+      );
+    }
+
+    const codigoValido = this.verificarCodigo2FA(
+      user.twoFactorSecret,
+      dto.code,
+    );
+
+    if (!codigoValido) {
+      throw new UnauthorizedException(
+        'Código inválido. Asegúrate de que tu dispositivo tenga la hora correcta.',
+      );
+    }
+
+    // Activamos el 2FA
+    await client.user.update({
+      where: { id: userId },
+      data: { twoFactorEnabled: true },
+    });
+
+    this.logger.log(`2FA activado para usuario: ${userId}`);
+
+    return { message: '2FA activado exitosamente.' };
+  }
+
+  /**
+   * Verificación del código 2FA durante el login.
+   * Se usa cuando el login devuelve requires2FA: true
+   * y el usuario envía el código temporal + código TOTP.
+   */
+  async verify2FALogin(tempToken: string, dto: Verify2FADto) {
+    /**
+     * Verificamos el token temporal generado en el login.
+     * Este token tiene twoFactorPassed: false — si tuviera true
+     * significaría que alguien está intentando reusar un token ya verificado.
+     */
+    let payload: IJwtPayload;
+
+    try {
+      payload = await this.jwtService.verifyAsync<IJwtPayload>(tempToken, {
+        secret: this.configService.get<string>('jwt.accessSecret'),
+      });
+    } catch {
+      throw new UnauthorizedException('Token temporal inválido o expirado');
+    }
+
+    if (payload.twoFactorPassed) {
+      throw new UnauthorizedException('Token inválido para verificación 2FA');
+    }
+
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        emailVerified: true,
+        isActive: true,
+        twoFactorSecret: true,
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Usuario no encontrado');
+    }
+
+    const codigoValido = this.verificarCodigo2FA(
+      user.twoFactorSecret!,
+      dto.code,
+    );
+
+    if (!codigoValido) {
+      throw new UnauthorizedException('Código 2FA inválido');
+    }
+
+    // El código es válido → emitimos los tokens definitivos
+    const tokens = await this.generarTokens({
+      sub: user.id,
+      email: user.email,
+      tenantId: payload.tenantId,
+      schemaName: payload.schemaName,
+      role: user.role,
+      emailVerified: user.emailVerified,
+      twoFactorPassed: true,
+    });
+
+    this.logger.log(`Login con 2FA exitoso: ${user.email}`);
+
+    return {
+      ...tokens,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        emailVerified: user.emailVerified,
+      },
+    };
+  }
+
+  async disable2FA(userId: string, dto: Verify2FADto) {
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        twoFactorSecret: true,
+        twoFactorEnabled: true,
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Usuario no encontrado');
+    }
+
+    if (!user.twoFactorEnabled) {
+      throw new ConflictException('El 2FA no está activado');
+    }
+
+    // Pedimos el código actual para confirmar que es el dueño
+    const codigoValido = this.verificarCodigo2FA(
+      user.twoFactorSecret!,
+      dto.code,
+    );
+
+    if (!codigoValido) {
+      throw new UnauthorizedException(
+        'Código inválido. No se puede desactivar el 2FA.',
+      );
+    }
+
+    await client.user.update({
+      where: { id: userId },
+      data: {
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+      },
+    });
+
+    this.logger.log(`2FA desactivado para usuario: ${userId}`);
+
+    return { message: '2FA desactivado exitosamente.' };
+  }
+
+  // ── Método privado de verificación TOTP ───────────────────────────────────
+
+  /**
+   * Verifica un código TOTP contra el secret del usuario.
+   *
+   * window: 1 → acepta el código del intervalo anterior y siguiente
+   * al actual. Esto da una tolerancia de ±30 segundos para compensar
+   * pequeñas diferencias de reloj entre el servidor y el dispositivo.
+   */
+  private verificarCodigo2FA(secret: string, code: string): boolean {
+    return speakeasy.totp.verify({
+      secret,
+      encoding: 'base32',
+      token: code,
+      window: 1,
+    });
   }
 }
