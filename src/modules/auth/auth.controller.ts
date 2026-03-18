@@ -7,6 +7,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { IJwtPayload } from './interfaces/jwt-payload.interface';
+import { ForgotPasswordDto, ResetPasswordDto, VerifyEmailDto } from './dto';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -63,5 +64,57 @@ export class AuthController {
   @ApiOkResponse({ description: 'Sesión cerrada exitosamente' })
   logout(@CurrentUser() user: IJwtPayload) {
     return this.authService.logout(user.sub);
+  }
+
+  @Post('verify-email')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Verificar email',
+    description: 'Activa la cuenta usando el token recibido por email.',
+  })
+  @ApiOkResponse({ description: 'Email verificado exitosamente' })
+  @ApiUnauthorizedResponse({ description: 'Token inválido o expirado' })
+  verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(dto);
+  }
+
+  @Post('resend-verify-email')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Reenviar email de verificación',
+    description: 'Genera un nuevo token y reenvía el email de verificación.',
+  })
+  @ApiOkResponse({ description: 'Email reenviado exitosamente' })
+  resendVerifyEmail(@CurrentUser() user: IJwtPayload) {
+    return this.authService.resendVerifyEmail(user.sub);
+  }
+
+  @Post('forgot-password')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Solicitar recuperación de contraseña',
+    description:
+      'Envía un email con enlace de reset. ' +
+      'Siempre responde con el mismo mensaje para evitar enumeración de usuarios.',
+  })
+  @ApiOkResponse({ description: 'Email enviado si la cuenta existe' })
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto);
+  }
+
+  @Post('reset-password')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restablecer contraseña',
+    description: 'Cambia la contraseña usando el token recibido por email.',
+  })
+  @ApiOkResponse({ description: 'Contraseña restablecida exitosamente' })
+  @ApiUnauthorizedResponse({ description: 'Token inválido o expirado' })
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
   }
 }

@@ -16,7 +16,7 @@ export const envValidationSchema = Joi.object({
 
     // ── Base de datos ────────────────────────────────────
     // .required() → el servidor NO arranca si falta esta variable
-    // DATABASE_URL: Joi.string().uri().required(),
+    DATABASE_URL: Joi.string().uri().required(),
 
     // ── JWT ──────────────────────────────────────────────
     JWT_ACCESS_SECRET: Joi.string().min(32).required(),

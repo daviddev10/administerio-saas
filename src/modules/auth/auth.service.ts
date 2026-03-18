@@ -10,6 +10,9 @@ import { IJwtPayload } from './interfaces/jwt-payload.interface';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { PrismaService } from 'src/database/prisma.service';
+import { MailService } from '../mail/mail.service';
+import { ForgotPasswordDto, ResetPasswordDto, VerifyEmailDto } from './dto';
 
 @Injectable()
 export class AuthService {
@@ -21,10 +24,15 @@ export class AuthService {
     private readonly tenantPrisma: TenantPrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    // PrismaService → para leer datos del tenant (nombre iglesia)
+    // desde el schema public
+    private readonly prisma: PrismaService,
+    private readonly mailService: MailService,
   ) { }
 
   async register(dto: CreateAuthDto) {
     const client = this.tenantPrisma.getClient();
+    const context = tenantContext.getStore()!;
 
     // Verificamos que el email no esté registrado en este tenant
     const usuarioExistente = await client.user.findUnique({
@@ -83,10 +91,25 @@ export class AuthService {
         `Usuario registrado: ${user.email} (${user.role})`,
       );
 
-      // TODO: Enviar email de verificación (lo implementamos en el siguiente paso)
-      this.logger.debug(
-        `Token de verificación generado para: ${user.email}`,
-      );
+      // Enviamos el email de verificación
+      const tenant = await this.prisma.tenant.findUnique({
+        where: { id: context.tenantId },
+        select: { name: true, subdomain: true },
+      });
+
+      if (!tenant) {
+        throw new InternalServerErrorException('Tenant no encontrado');
+      }
+
+      const verifyUrl = `https://${tenant.subdomain}.miapp.com/verify-email?token=${emailVerifyToken}`;
+
+      await this.mailService.sendVerifyEmail({
+        to: user.email,
+        verifyUrl,
+        churchName: tenant.name,
+      });
+
+      this.logger.debug(`Token de verificación generado para: ${user.email}`);
 
       return {
         message:
@@ -378,5 +401,185 @@ export class AuthService {
     return {
       message: 'Sesión cerrada exitosamente',
     };
+  }
+
+  async verifyEmail(dto: VerifyEmailDto) {
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findFirst({
+      where: { emailVerifyToken: dto.token },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Token de verificación inválido');
+    }
+
+    // Verificamos que el token no haya expirado
+    if (user.emailVerifyExpires && user.emailVerifyExpires < new Date()) {
+      throw new UnauthorizedException(
+        'El token de verificación ha expirado. Solicita uno nuevo.',
+      );
+    }
+
+    // Activamos la cuenta y limpiamos los campos del token
+    await client.user.update({
+      where: { id: user.id },
+      data: {
+        emailVerified: true,
+        emailVerifyToken: null,
+        emailVerifyExpires: null,
+      },
+    });
+
+    this.logger.log(`Email verificado para: ${user.email}`);
+
+    return { message: 'Email verificado exitosamente. Ya puedes iniciar sesión.' };
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto) {
+    const client = this.tenantPrisma.getClient();
+    const context = tenantContext.getStore()!;
+
+    const user = await client.user.findUnique({
+      where: { email: dto.email },
+    });
+
+    /**
+     * Respondemos con el mismo mensaje aunque el usuario no exista.
+     * Esto evita revelar qué emails están registrados (enumeración).
+     */
+    if (!user || !user.isActive) {
+      return {
+        message:
+          'Si el email existe recibirás un enlace para restablecer tu contraseña.',
+      };
+    }
+
+    const { randomBytes } = await import('crypto');
+    const resetToken = randomBytes(32).toString('hex');
+
+    // El token de reset expira en 15 minutos
+    const resetTokenExpires = new Date(Date.now() + 15 * 60 * 1000);
+
+    await client.user.update({
+      where: { id: user.id },
+      data: { resetToken, resetTokenExpires },
+    });
+
+    // Obtenemos el nombre de la iglesia para personalizar el email
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { name: true, subdomain: true },
+    });
+
+    if (!tenant) {
+      throw new InternalServerErrorException('Tenant no encontrado');
+    }
+
+    const resetUrl = `https://${tenant.subdomain}.miapp.com/reset-password?token=${resetToken}`;
+
+    await this.mailService.sendResetPassword({
+      to: user.email,
+      resetUrl,
+      churchName: tenant!.name,
+    });
+
+    return {
+      message:
+        'Si el email existe recibirás un enlace para restablecer tu contraseña.',
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findFirst({
+      where: { resetToken: dto.token },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Token de reset inválido');
+    }
+
+    if (user.resetTokenExpires && user.resetTokenExpires < new Date()) {
+      throw new UnauthorizedException(
+        'El token de reset ha expirado. Solicita uno nuevo.',
+      );
+    }
+
+    const passwordHash = await argon2.hash(dto.newPassword);
+
+    // Actualizamos la contraseña y limpiamos el token de reset
+    await client.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        resetToken: null,
+        resetTokenExpires: null,
+      },
+    });
+
+    /**
+     * Invalidamos todos los refresh tokens activos.
+     * Si alguien robó la cuenta y cambia la contraseña,
+     * todas las sesiones anteriores quedan cerradas.
+     */
+    await client.refreshToken.deleteMany({
+      where: { userId: user.id },
+    });
+
+    this.logger.log(`Contraseña restablecida para: ${user.email}`);
+
+    return { message: 'Contraseña restablecida exitosamente. Ya puedes iniciar sesión.' };
+  }
+
+  async resendVerifyEmail(userId: string) {
+    const client = this.tenantPrisma.getClient();
+    const context = tenantContext.getStore()!;
+
+    const user = await client.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        emailVerified: true,
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('Usuario no encontrado');
+    }
+
+    if (user.emailVerified) {
+      return { message: 'Tu email ya está verificado.' };
+    }
+
+    const { randomBytes } = await import('crypto');
+    const emailVerifyToken = randomBytes(32).toString('hex');
+    const emailVerifyExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    await client.user.update({
+      where: { id: user.id },
+      data: { emailVerifyToken, emailVerifyExpires },
+    });
+
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { name: true, subdomain: true },
+    });
+
+    if (!tenant) {
+      throw new InternalServerErrorException('Tenant no encontrado');
+    }
+
+    const verifyUrl = `https://${tenant.subdomain}.miapp.com/verify-email?token=${emailVerifyToken}`;
+
+    await this.mailService.sendVerifyEmail({
+      to: user.email,
+      verifyUrl,
+      churchName: tenant.name,
+    });
+
+    return { message: 'Email de verificación reenviado.' };
   }
 }

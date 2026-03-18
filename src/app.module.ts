@@ -7,6 +7,7 @@ import { TenantModule } from './modules/tenant/tenant.module';
 import { APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth-guard';
+import { MailModule } from './modules/mail/mail.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth-guard';
       }
     }),
     DatabaseModule,
+    MailModule,
     TenantModule,
     AuthModule
   ],
