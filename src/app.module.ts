@@ -6,8 +6,9 @@ import { TenantMiddleware } from './common/middleware/tenant.middleware';
 import { TenantModule } from './modules/tenant/tenant.module';
 import { APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { AuthModule } from './modules/auth/auth.module';
-import { JwtAuthGuard } from './modules/auth/guards/jwt-auth-guard';
 import { MailModule } from './modules/mail/mail.module';
+import { RolesGuard } from './modules/auth/guards/roles.guard';
+import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 
 @Module({
   imports: [
@@ -60,6 +61,11 @@ import { MailModule } from './modules/mail/mail.module';
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
     },
+    // RolesGuard global → verifica roles después del JWT
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
+    }
   ],
 })
 export class AppModule implements NestModule {

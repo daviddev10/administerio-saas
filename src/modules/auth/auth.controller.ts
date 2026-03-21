@@ -8,6 +8,7 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { IJwtPayload } from './interfaces/jwt-payload.interface';
 import { ForgotPasswordDto, ResetPasswordDto, Verify2FADto, Verify2FALoginDto, VerifyEmailDto } from './dto';
+import { CreateSuperAdminDto } from './dto/create-super-admin.dto';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -171,5 +172,16 @@ export class AuthController {
     @Body() dto: Verify2FADto,
   ) {
     return this.authService.disable2FA(user.sub, dto);
+  }
+
+  /**
+   * @summary Crear Super Admin
+   * @description Crea el primer Super Admin del SaaS. Requiere la clave de bootstrap definida en las variables de entorno.
+   */
+  @Post('super-admin')
+  @Public()
+  @HttpCode(HttpStatus.CREATED)
+  createSuperAdmin(@Body() dto: CreateSuperAdminDto) {
+    return this.authService.createSuperAdmin(dto, dto.bootstrapSecret);
   }
 }

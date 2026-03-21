@@ -846,4 +846,55 @@ export class AuthService {
       window: 1,
     });
   }
+
+  async createSuperAdmin(dto: CreateAuthDto, bootstrapSecret: string) {
+    const secretEsperado = this.configService.get<string>('app.bootstrapSecret');
+    console.log('secretEsperado :>> ', secretEsperado);
+    // Verificamos la clave de bootstrap para evitar que cualquiera
+    // pueda crear un Super Admin
+    if (bootstrapSecret !== secretEsperado) {
+      throw new UnauthorizedException('Clave de bootstrap inválida');
+    }
+
+    /**
+     * El Super Admin NO pertenece a ningún tenant — vive en el schema public.
+     * Por eso usamos PrismaService (schema public) en lugar de TenantPrismaService.
+     * Pero como el modelo User está en tenant_template, necesitamos
+     * manejar esto de forma especial.
+     *
+     * Por ahora lo creamos en el schema tenant_template con rol SUPER_ADMIN.
+     * Cuando implementemos el provisionamiento completo lo moveremos al public.
+     */
+    const client = this.tenantPrisma.getClient();
+
+    const existente = await client.user.findUnique({
+      where: { email: dto.email },
+    });
+
+    if (existente) {
+      throw new ConflictException('Ya existe un usuario con este email');
+    }
+
+    const passwordHash = await argon2.hash(dto.password);
+
+    const user = await client.user.create({
+      data: {
+        email: dto.email,
+        passwordHash,
+        role: UserRole.SUPER_ADMIN,
+        // El Super Admin no necesita verificar email
+        emailVerified: true,
+      },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        createdAt: true,
+      },
+    });
+
+    this.logger.log(`Super Admin creado: ${user.email}`);
+
+    return { message: 'Super Admin creado exitosamente', user };
+  }
 }

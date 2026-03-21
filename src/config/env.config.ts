@@ -10,6 +10,7 @@ import { registerAs } from '@nestjs/config';
 export const appConfig = registerAs('app', () => ({
     nodeEnv: process.env.NODE_ENV,
     port: parseInt(process.env.PORT || '3000', 10),
+    bootstrapSecret: process.env.BOOTSTRAP_SECRET,
 }));
 
 export const databaseConfig = registerAs('database', () => ({

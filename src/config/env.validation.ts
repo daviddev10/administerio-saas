@@ -34,4 +34,7 @@ export const envValidationSchema = Joi.object({
     // ── Supabase ─────────────────────────────────────────
     // SUPABASE_URL: Joi.string().uri().required(),
     // SUPABASE_SERVICE_ROLE_KEY: Joi.string().required(),
+
+    // ── Bootstrap ────────────────────────────────────────
+    BOOTSTRAP_SECRET: Joi.string().required(),
 });
