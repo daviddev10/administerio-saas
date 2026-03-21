@@ -25,7 +25,6 @@ export class TenantMiddleware implements NestMiddleware {
 
     async use(req: Request, res: Response, next: NextFunction): Promise<void> {
         const subdomain = this.resolverSubdominio(req);
-
         /**
          * Si no hay subdominio es una ruta del SaaS en sí mismo
          * (ej. panel de Super Admin, health check, etc.).
@@ -96,9 +95,7 @@ export class TenantMiddleware implements NestMiddleware {
         // Estrategia 1: header personalizado (desarrollo / Swagger)
         const headerTenant = req.headers['x-tenant-subdomain'] as string;
         if (headerTenant?.trim()) {
-            this.logger.debug(
-                `Tenant resuelto por header X-Tenant-Subdomain: ${headerTenant}`,
-            );
+            this.logger.debug(`Tenant resuelto por header X-Tenant-Subdomain: ${headerTenant}`);
             return headerTenant.trim().toLowerCase();
         }
 
