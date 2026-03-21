@@ -22,8 +22,6 @@ export class AuthController {
   @Post('register')
   @Public()
   @HttpCode(HttpStatus.CREATED)
-  @ApiCreatedResponse({ description: 'Usuario registrado. Se enviará email de verificación.', })
-  @ApiConflictResponse({ description: 'Ya existe un usuario con ese email en esta iglesia.', })
   register(@Body() dto: CreateAuthDto) {
     return this.authService.register(dto);
   }

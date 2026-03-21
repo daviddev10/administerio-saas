@@ -16,6 +16,7 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { PrismaService } from 'src/database/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { ForgotPasswordDto, ResetPasswordDto, Verify2FADto, VerifyEmailDto } from './dto';
+import { ICreatedUser } from './interfaces/user.interface';
 
 @Injectable()
 export class AuthService {
@@ -35,7 +36,6 @@ export class AuthService {
 
   async register(dto: CreateAuthDto) {
     const client = this.tenantPrisma.getClient();
-    const context = tenantContext.getStore()!;
 
     // Verificamos que el email no esté registrado en este tenant
     const usuarioExistente = await client.user.findUnique({
@@ -95,24 +95,7 @@ export class AuthService {
       );
 
       // Enviamos el email de verificación
-      const tenant = await this.prisma.tenant.findUnique({
-        where: { id: context.tenantId },
-        select: { name: true, subdomain: true },
-      });
-
-      if (!tenant) {
-        throw new InternalServerErrorException('Tenant no encontrado');
-      }
-
-      const verifyUrl = `https://${tenant.subdomain}.miapp.com/verify-email?token=${emailVerifyToken}`;
-
-      await this.mailService.sendVerifyEmail({
-        to: user.email,
-        verifyUrl,
-        churchName: tenant.name,
-      });
-
-      this.logger.debug(`Token de verificación generado para: ${user.email}`);
+      await this.sendVerifyEmail(user, emailVerifyToken);
 
       return {
         message:
@@ -132,6 +115,28 @@ export class AuthService {
         'Ocurrió un error al registrar el usuario.',
       );
     }
+  }
+
+  private async sendVerifyEmail(user: ICreatedUser, emailVerifyToken: string): Promise<void> {
+    const context = tenantContext.getStore()!;
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { name: true, subdomain: true },
+    });
+
+    if (!tenant) {
+      throw new InternalServerErrorException('Tenant no encontrado');
+    }
+
+    const verifyUrl = `https://${tenant.subdomain}.miapp.com/verify-email?token=${emailVerifyToken}`;
+
+    await this.mailService.sendVerifyEmail({
+      to: user.email,
+      verifyUrl,
+      churchName: tenant.name,
+    });
+
+    this.logger.debug(`Token de verificación generado para: ${user.email}`);
   }
 
   async login(dto: LoginDto) {
@@ -849,7 +854,6 @@ export class AuthService {
 
   async createSuperAdmin(dto: CreateAuthDto, bootstrapSecret: string) {
     const secretEsperado = this.configService.get<string>('app.bootstrapSecret');
-    console.log('secretEsperado :>> ', secretEsperado);
     // Verificamos la clave de bootstrap para evitar que cualquiera
     // pueda crear un Super Admin
     if (bootstrapSecret !== secretEsperado) {
