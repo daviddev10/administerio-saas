@@ -9,6 +9,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { MailModule } from './modules/mail/mail.module';
 import { RolesGuard } from './modules/auth/guards/roles.guard';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+import { UserModule } from './modules/user/user.module';
 
 @Module({
   imports: [
@@ -37,7 +38,8 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     DatabaseModule,
     MailModule,
     TenantModule,
-    AuthModule
+    AuthModule,
+    UserModule
   ],
   controllers: [],
   providers: [
