@@ -1,7 +1,8 @@
-import { ConflictException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { PrismaService } from 'src/database/prisma.service';
 import { TenantPrismaService } from 'src/database/tenant-prisma.service';
+import { UpdateTenantDto } from './dto/update-tenant.dto';
 
 @Injectable()
 export class TenantService {
@@ -94,5 +95,124 @@ export class TenantService {
     return this.prisma.tenant.findMany({
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async findOne(id: string) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        subdomain: true,
+        schemaName: true,
+        email: true,
+        address: true,
+        phone: true,
+        // logoUrl: true,
+        currency: true,
+        timezone: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+        subscriptions: {
+          select: {
+            id: true,
+            status: true,
+            startsAt: true,
+            endsAt: true,
+            plan: {
+              select: { name: true, price: true, maxMembers: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!tenant) {
+      throw new NotFoundException(`Iglesia con id '${id}' no encontrada`);
+    }
+
+    return tenant;
+  }
+
+  async update(id: string, dto: UpdateTenantDto) {
+    await this.findOne(id);
+
+    // Verificamos que el email no esté en uso por otro tenant
+    if (dto.email) {
+      const emailEnUso = await this.prisma.tenant.findFirst({
+        where: {
+          email: dto.email,
+          // Excluimos el tenant actual de la búsqueda
+          NOT: { id },
+        },
+      });
+
+      if (emailEnUso) {
+        throw new ConflictException('El email ya está en uso por otra iglesia');
+      }
+    }
+
+    const tenantActualizado = await this.prisma.tenant.update({
+      where: { id },
+      data: {
+        name: dto.name,
+        email: dto.email,
+        address: dto.address,
+        phone: dto.phone,
+        currency: dto.currency,
+        timezone: dto.timezone,
+      },
+      select: {
+        id: true,
+        name: true,
+        subdomain: true,
+        email: true,
+        address: true,
+        phone: true,
+        currency: true,
+        timezone: true,
+        isActive: true,
+        updatedAt: true,
+      },
+    });
+
+    this.logger.log(`Tenant actualizado: ${tenantActualizado.name}`);
+
+    return tenantActualizado;
+  }
+
+  async deactivate(id: string) {
+    const tenant = await this.findOne(id);
+
+    if (!tenant.isActive) {
+      throw new ConflictException('La iglesia ya está desactivada');
+    }
+
+    await this.prisma.tenant.update({
+      where: { id },
+      data: { isActive: false },
+    });
+
+    this.logger.log(`Tenant desactivado: ${tenant.name}`);
+
+    return { message: `Iglesia '${tenant.name}' desactivada exitosamente` };
+  }
+
+  async activate(id: string) {
+    const tenant = await this.findOne(id);
+
+    if (tenant.isActive) {
+      throw new ConflictException('La iglesia ya está activa');
+    }
+
+    await this.prisma.tenant.update({
+      where: { id },
+      data: { isActive: true },
+    });
+
+    this.logger.log(`Tenant activado: ${tenant.name}`);
+
+    return { message: `Iglesia '${tenant.name}' activada exitosamente` };
   }
 }

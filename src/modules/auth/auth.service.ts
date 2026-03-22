@@ -95,7 +95,7 @@ export class AuthService {
       );
 
       // Enviamos el email de verificación
-      await this.sendVerifyEmail(user, emailVerifyToken);
+      await this.sendVerifyEmail(user, emailVerifyToken); //TODO: Verificar error en producción
 
       return {
         message:
@@ -149,6 +149,8 @@ export class AuthService {
       where: { email: dto.email },
     });
 
+    console.log('user :>> ', user);
+
     /**
      * Verificamos usuario y contraseña en el mismo bloque
      * y lanzamos el mismo error en ambos casos.
@@ -162,6 +164,8 @@ export class AuthService {
       user.passwordHash,
       dto.password,
     );
+
+    console.log('passwordValido :>> ', passwordValido);
 
     if (!passwordValido) {
       throw new UnauthorizedException('Credenciales inválidas');
@@ -217,6 +221,7 @@ export class AuthService {
       },
     };
   }
+
   private async generarAccessToken(payload: IJwtPayload, expiresIn?: string): Promise<string> {
     const options: JwtSignOptions = {
       secret: this.configService.get<string>('jwt.accessSecret')!,
