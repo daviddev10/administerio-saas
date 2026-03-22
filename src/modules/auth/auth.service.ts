@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { CreateAuthDto } from './dto/create-auth.dto';
 import { TenantPrismaService } from 'src/database/tenant-prisma.service';
 import { UserRole } from '@prisma/client';
@@ -15,7 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { PrismaService } from 'src/database/prisma.service';
 import { MailService } from '../mail/mail.service';
-import { ForgotPasswordDto, ResetPasswordDto, Verify2FADto, VerifyEmailDto } from './dto';
+import { ForgotPasswordDto, ResetPasswordDto, UpdateProfileDto, Verify2FADto, VerifyEmailDto } from './dto';
 import { ICreatedUser } from './interfaces/user.interface';
 
 @Injectable()
@@ -905,5 +905,108 @@ export class AuthService {
     this.logger.log(`Super Admin creado: ${user.email}`);
 
     return { message: 'Super Admin creado exitosamente', user };
+  }
+
+  async getProfile(userId: string) {
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        isActive: true,
+        emailVerified: true,
+        twoFactorEnabled: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+
+    return user;
+  }
+
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
+    const client = this.tenantPrisma.getClient();
+
+    const user = await client.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+
+    // Verificamos que el nuevo email no esté en uso
+    if (dto.email && dto.email !== user.email) {
+      const emailEnUso = await client.user.findUnique({
+        where: { email: dto.email },
+      });
+
+      if (emailEnUso) {
+        throw new ConflictException('El email ya está en uso');
+      }
+    }
+
+    // Si quiere cambiar la contraseña verificamos la actual
+    let passwordHash: string | undefined;
+
+    if (dto.newPassword) {
+      if (!dto.currentPassword) {
+        throw new UnauthorizedException(
+          'Debes ingresar tu contraseña actual para cambiarla',
+        );
+      }
+
+      const passwordValido = await argon2.verify(
+        user.passwordHash,
+        dto.currentPassword,
+      );
+
+      if (!passwordValido) {
+        throw new UnauthorizedException('La contraseña actual es incorrecta');
+      }
+
+      passwordHash = await argon2.hash(dto.newPassword);
+    }
+
+    const data: any = {};
+
+    if (dto.email) {
+      data.email = dto.email;
+      // Si cambia el email necesita verificarlo de nuevo
+      data.emailVerified = false;
+    }
+
+    if (passwordHash) {
+      data.passwordHash = passwordHash;
+      // Invalidamos todos los refresh tokens al cambiar contraseña
+      await client.refreshToken.deleteMany({ where: { userId } });
+    }
+
+    const usuarioActualizado = await client.user.update({
+      where: { id: userId },
+      data,
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        emailVerified: true,
+        twoFactorEnabled: true,
+        updatedAt: true,
+      },
+    });
+
+    this.logger.log(`Perfil actualizado: ${usuarioActualizado.email}`);
+
+    return {
+      message: 'Perfil actualizado exitosamente',
+      user: usuarioActualizado,
+    };
   }
 }

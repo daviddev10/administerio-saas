@@ -1,4 +1,4 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Body, HttpCode, HttpStatus, Get, Patch } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { CreateAuthDto } from './dto/create-auth.dto';
 import { ApiBearerAuth, ApiConflictResponse, ApiCreatedResponse, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
@@ -7,7 +7,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { IJwtPayload } from './interfaces/jwt-payload.interface';
-import { ForgotPasswordDto, ResetPasswordDto, Verify2FADto, Verify2FALoginDto, VerifyEmailDto } from './dto';
+import { ForgotPasswordDto, ResetPasswordDto, UpdateProfileDto, Verify2FADto, Verify2FALoginDto, VerifyEmailDto } from './dto';
 import { CreateSuperAdminDto } from './dto/create-super-admin.dto';
 
 @ApiTags('Auth')
@@ -24,6 +24,27 @@ export class AuthController {
   @HttpCode(HttpStatus.CREATED)
   register(@Body() dto: CreateAuthDto) {
     return this.authService.register(dto);
+  }
+
+  /**
+   * @summary Obtener perfil del usuario autenticado
+   */
+  @Get('login-user')
+  @ApiBearerAuth('JWT-auth')
+  getProfile(@CurrentUser() user: IJwtPayload) {
+    return this.authService.getProfile(user.sub);
+  }
+
+  /**
+   * @summary Actualizar perfil del usuario autenticado
+   */
+  @Patch('login-user')
+  @ApiBearerAuth('JWT-auth')
+  updateProfile(
+    @CurrentUser() user: IJwtPayload,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    return this.authService.updateProfile(user.sub, dto);
   }
 
   /**
