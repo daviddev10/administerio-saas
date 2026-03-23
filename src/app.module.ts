@@ -81,6 +81,7 @@ export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
     consumer
       .apply(TenantMiddleware)
+      .exclude('api/v1/auth/bootstrap/(.*)')
       .forRoutes('*path');
   }
 

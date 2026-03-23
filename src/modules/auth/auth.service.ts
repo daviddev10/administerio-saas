@@ -17,6 +17,7 @@ import { PrismaService } from 'src/database/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { ForgotPasswordDto, ResetPasswordDto, UpdateProfileDto, Verify2FADto, VerifyEmailDto } from './dto';
 import { ICreatedUser } from './interfaces/user.interface';
+import { CreateSuperAdminDto } from './dto/create-super-admin.dto';
 
 @Injectable()
 export class AuthService {
@@ -149,8 +150,6 @@ export class AuthService {
       where: { email: dto.email },
     });
 
-    console.log('user :>> ', user);
-
     /**
      * Verificamos usuario y contraseña en el mismo bloque
      * y lanzamos el mismo error en ambos casos.
@@ -164,8 +163,6 @@ export class AuthService {
       user.passwordHash,
       dto.password,
     );
-
-    console.log('passwordValido :>> ', passwordValido);
 
     if (!passwordValido) {
       throw new UnauthorizedException('Credenciales inválidas');
@@ -857,54 +854,93 @@ export class AuthService {
     });
   }
 
-  async createSuperAdmin(dto: CreateAuthDto, bootstrapSecret: string) {
+  async createSuperAdmin(dto: CreateSuperAdminDto, bootstrapSecret: string) {
     const secretEsperado = this.configService.get<string>('app.bootstrapSecret');
-    // Verificamos la clave de bootstrap para evitar que cualquiera
-    // pueda crear un Super Admin
+
     if (bootstrapSecret !== secretEsperado) {
       throw new UnauthorizedException('Clave de bootstrap inválida');
     }
 
     /**
-     * El Super Admin NO pertenece a ningún tenant — vive en el schema public.
-     * Por eso usamos PrismaService (schema public) en lugar de TenantPrismaService.
-     * Pero como el modelo User está en tenant_template, necesitamos
-     * manejar esto de forma especial.
-     *
-     * Por ahora lo creamos en el schema tenant_template con rol SUPER_ADMIN.
-     * Cuando implementemos el provisionamiento completo lo moveremos al public.
+     * Verificamos si ya existe el tenant 'admin'.
+     * Si no existe lo creamos automáticamente — es el tenant
+     * reservado donde viven los Super Admins del SaaS.
      */
-    const client = this.tenantPrisma.getClient();
-
-    const existente = await client.user.findUnique({
-      where: { email: dto.email },
+    let adminTenant = await this.prisma.tenant.findUnique({
+      where: { subdomain: 'admin' },
     });
 
-    if (existente) {
-      throw new ConflictException('Ya existe un usuario con este email');
+    if (!adminTenant) {
+      this.logger.log('Creando tenant reservado: admin');
+
+      adminTenant = await this.prisma.tenant.create({
+        data: {
+          name: 'SaaS Admin',
+          subdomain: 'admin',
+          schemaName: 'tenant_admin',
+          email: 'admin@saas.com',
+          currency: 'USD',
+          timezone: 'UTC',
+          isActive: true,
+        },
+      });
+
+      // Provisionamos el schema del tenant admin
+      await this.tenantPrisma.provisionSchema('tenant_admin');
     }
 
-    const passwordHash = await argon2.hash(dto.password);
+    /**
+     * Ahora creamos el Super Admin dentro del tenant 'admin'.
+     * Ejecutamos el código dentro del contexto del tenant admin
+     * para que TenantPrismaService apunte al schema correcto.
+     */
+    return new Promise((resolve, reject) => {
+      tenantContext.run(
+        { schemaName: 'tenant_admin', tenantId: adminTenant.id },
+        async () => {
+          try {
+            const client = this.tenantPrisma.getClient();
 
-    const user = await client.user.create({
-      data: {
-        email: dto.email,
-        passwordHash,
-        role: UserRole.SUPER_ADMIN,
-        // El Super Admin no necesita verificar email
-        emailVerified: true,
-      },
-      select: {
-        id: true,
-        email: true,
-        role: true,
-        createdAt: true,
-      },
+            const existente = await client.user.findUnique({
+              where: { email: dto.email },
+            });
+
+            if (existente) {
+              reject(new ConflictException('Ya existe un usuario con este email'));
+              return;
+            }
+
+            const passwordHash = await argon2.hash(dto.password);
+
+            const user = await client.user.create({
+              data: {
+                email: dto.email,
+                passwordHash,
+                role: UserRole.SUPER_ADMIN,
+                emailVerified: true,
+              },
+              select: {
+                id: true,
+                email: true,
+                role: true,
+                createdAt: true,
+              },
+            });
+
+            this.logger.log(`Super Admin creado: ${user.email}`);
+
+            resolve({
+              message: 'Super Admin creado exitosamente',
+              user,
+              // Informamos el subdominio que debe usar para login
+              loginSubdomain: 'admin',
+            });
+          } catch (error) {
+            reject(error);
+          }
+        },
+      );
     });
-
-    this.logger.log(`Super Admin creado: ${user.email}`);
-
-    return { message: 'Super Admin creado exitosamente', user };
   }
 
   async getProfile(userId: string) {

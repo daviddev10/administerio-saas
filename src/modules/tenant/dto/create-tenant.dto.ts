@@ -15,21 +15,18 @@ export class CreateTenantDto {
         example: 'bethel',
         description:
             'Subdominio único. Solo letras minúsculas, números y guiones. ' +
-            'Se usará como bethel.miapp.com',
+            'Se usará como bethel.miapp.com. ' +
+            'El subdominio "admin" está reservado para el sistema.',
     })
     @IsString()
     @IsNotEmpty()
     @MinLength(3)
     @MaxLength(50)
-    /**
-     * El subdominio solo puede contener letras minúsculas, números y guiones.
-     * No puede empezar ni terminar con guión.
-     * Ejemplos válidos:   bethel, iglesia-gracia, church-1
-     * Ejemplos inválidos: Bethel, iglesia_gracia, -church
-     */
-    @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    @Matches(/^(?!admin$)[a-z0-9]+(?:-[a-z0-9]+)*$/, {
         message:
-            'El subdominio solo puede contener letras minúsculas, números y guiones. No puede empezar ni terminar con guión.',
+            'El subdominio solo puede contener letras minúsculas, números y guiones. ' +
+            'No puede empezar ni terminar con guión. ' +
+            'El subdominio "admin" está reservado.',
     })
     subdomain: string;
 
